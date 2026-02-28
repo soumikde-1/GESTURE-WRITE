@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Soumik's Advanced Air Canvas</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #1a1a2e; color: white; font-family: 'Segoe UI', sans-serif; cursor: none; } /* Hide default mouse cursor */
+        
+        /* Mirrored Canvas and Video */
+        #canvas { position: absolute; top: 0; left: 0; width: 100vw; height: 100vh; transform: scaleX(-1); z-index: 2; }
+        #video { position: absolute; bottom: 20px; right: 20px; width: 220px; border: 3px solid #333; border-radius: 12px; transform: scaleX(-1); z-index: 1; opacity: 0.8; }
+        
+        /* UI Elements */
+        #ui { position: absolute; top: 20px; left: 20px; z-index: 3; background: rgba(0,0,0,0.7); padding: 20px; border-radius: 10px; border: 1px solid #444; }
+        h2 { margin: 0 0 15px 0; color: #00ffcc; letter-spacing: 1px; }
+        p { margin: 8px 0; font-size: 14px; color: #ccc;}
+        .status { font-weight: bold; font-size: 1.2em; color: #ffeb3b; display: block; margin-top: 15px; border-top: 1px solid #555; padding-top: 10px; }
+
+        /* The Custom Hand Pointer */
+        #pointer {
+            position: absolute;
+            width: 18px;
+            height: 18px;
+            border: 2px solid white;
+            border-radius: 50%;
+            background-color: rgba(255, 255, 255, 0.3);
+            pointer-events: none; /* Pointer won't block interactions */
+            transform: translate(-50%, -50%); /* Center exact location */
+            z-index: 10;
+            display: none; /* Hidden until hand is found */
+            box-shadow: 0 0 8px rgba(255,255,255,0.5);
+            transition: background-color 0.2s, border-color 0.2s, transform 0.1s;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <h2>Smart Air Canvas</h2>
+        <p>🎯 <b>Pointer:</b> Sob somoy tarjoni track korbe.</p>
+        <p>✍️ <b>Lekha:</b> Sudhu Tarjoni khola rakhle lekha hobe (Pen mode).</p>
+        <p>✊ <b>Pause:</b> Haat mutho korle lekha off hobe.</p>
+        <p>🖐️ <b>Mocha:</b> 5 ta angul khule muchhar vongi korun.</p>
+        <div class="status">Status: <span id="status-text">Loading Camera...</span></div>
+    </div>
+
+    <div id="pointer"></div>
+
+    <video id="video" autoplay playsinline></video>
+    
+    <canvas id="canvas"></canvas>
+
+<script>
+    const videoElement = document.getElementById('video');
+    const canvasElement = document.getElementById('canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const statusText = document.getElementById('status-text');
+    const pointerElement = document.getElementById('pointer');
+
+    // Resize canvas to full screen
+    function resizeCanvas() {
+        canvasElement.width = window.innerWidth;
+        canvasElement.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // Drawing Variables
+    let isDrawing = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    // Helper function to check if a finger is UP (straight)
+    function isFingerUp(landmarks, tip, dip) {
+        return landmarks[tip].y < landmarks[dip].y;
+    }
+
+    function onResults(results) {
+        const w = canvasElement.width;
+        const h = canvasElement.height;
+
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            const landmarks = results.multiHandLandmarks[0];
+
+            // Show Pointer
+            pointerElement.style.display = 'block';
+
+            // Canvas Coordinates (For Drawing - Canvas is CSS mirrored)
+            const canvasDrawX = landmarks[8].x * w; 
+            const canvasDrawY = landmarks[8].y * h;
+
+            // Screen Coordinates (For Pointer Div - Screen is NOT mirrored)
+            // We subtract from 1 to flip the X axis for the HTML pointer
+            const pointerScreenX = (1 - landmarks[8].x) * window.innerWidth;
+            const pointerScreenY = landmarks[8].y * window.innerHeight;
+
+            // Update Custom Pointer Location continuously
+            pointerElement.style.left = pointerScreenX + 'px';
+            pointerElement.style.top = pointerScreenY + 'px';
+
+            // Check which fingers are open
+            const indexUp = isFingerUp(landmarks, 8, 6);
+            const middleUp = isFingerUp(landmarks, 12, 10);
+            const ringUp = isFingerUp(landmarks, 16, 14);
+            const pinkyUp = isFingerUp(landmarks, 20, 18);
+
+            // GESTURE 1: ERASE (All 4 main fingers open)
+            if (indexUp && middleUp && ringUp && pinkyUp) {
+                statusText.innerText = "🖐️ Erasing...";
+                statusText.style.color = "#ff4444";
+                
+                // Change pointer style to red
+                pointerElement.style.borderColor = "#ff4444";
+                pointerElement.style.backgroundColor = "rgba(255, 68, 68, 0.4)";
+                pointerElement.style.transform = "translate(-50%, -50%) scale(2)"; // Make pointer bigger when erasing
+
+                isDrawing = false;
+                canvasCtx.clearRect(0, 0, w, h); // Clear the canvas
+            }
+            // GESTURE 2: DRAW (Only Index Finger Up - "Pen Mode")
+            else if (indexUp && !middleUp && !ringUp && !pinkyUp) {
+                statusText.innerText = "✍️ Writing...";
+                statusText.style.color = "#00ffcc";
+
+                // Change pointer style to cyan (Active Pen)
+                pointerElement.style.borderColor = "#00ffcc";
+                pointerElement.style.backgroundColor = "rgba(0, 255, 204, 0.6)";
+                pointerElement.style.transform = "translate(-50%, -50%) scale(1)";
+
+                if (!isDrawing) {
+                    isDrawing = true;
+                    lastX = canvasDrawX;
+                    lastY = canvasDrawY;
+                } else {
+                    canvasCtx.beginPath();
+                    canvasCtx.moveTo(lastX, lastY);
+                    canvasCtx.lineTo(canvasDrawX, canvasDrawY);
+                    canvasCtx.strokeStyle = "#00ffcc"; 
+                    canvasCtx.lineWidth = 6;
+                    canvasCtx.lineCap = "round";
+                    canvasCtx.stroke();
+                    
+                    lastX = canvasDrawX;
+                    lastY = canvasDrawY;
+                }
+            } 
+            // GESTURE 3: PAUSE / HOVER (Any other gesture, like Fist)
+            else {
+                statusText.innerText = "✊ Paused / Hovering";
+                statusText.style.color = "#ffeb3b";
+
+                // Change pointer style to white outline (Hover Mode)
+                pointerElement.style.borderColor = "white";
+                pointerElement.style.backgroundColor = "transparent";
+                pointerElement.style.transform = "translate(-50%, -50%) scale(1)";
+
+                isDrawing = false; 
+            }
+        } else {
+            // Hide pointer and update status when hand is not in frame
+            pointerElement.style.display = 'none';
+            statusText.innerText = "Show your hand 👋";
+            statusText.style.color = "white";
+            isDrawing = false;
+        }
+    }
+
+    // Initialize MediaPipe Hands
+    const hands = new Hands({
+        locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }
+    });
+    
+    hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.75,
+        minTrackingConfidence: 0.75
+    });
+    hands.onResults(onResults);
+
+    // Start Webcam
+    const camera = new Camera(videoElement, {
+        onFrame: async () => {
+            await hands.send({image: videoElement});
+        },
+        width: 640,
+        height: 480
+    });
+    camera.start();
+
+</script>
+</body>
+</html>
